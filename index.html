@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Resumo de Grupos WhatsApp</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root {
+      --bg-primary: #0a0a0f;
+      --bg-secondary: #12121a;
+      --bg-card: #1a1a2e;
+      --bg-card-hover: #1e1e35;
+      --border-color: #2a2a3e;
+      --text-primary: #e4e4e7;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --accent: #6366f1;
+      --accent-hover: #818cf8;
+      --accent-glow: rgba(99, 102, 241, 0.15);
+      --success: #22c55e;
+      --radius: 12px;
+      --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      font-family: var(--font);
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 2rem 1rem;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 2rem;
+    }
+
+    header h1 {
+      font-size: 2rem;
+      font-weight: 700;
+      background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .subtitle {
+      color: var(--text-muted);
+      margin-top: 0.5rem;
+      font-size: 0.95rem;
+    }
+
+    .controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+      margin-bottom: 2rem;
+    }
+
+    #btn-generate {
+      background: var(--accent);
+      color: white;
+      border: none;
+      padding: 0.75rem 1.5rem;
+      border-radius: var(--radius);
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    #btn-generate:hover {
+      background: var(--accent-hover);
+      box-shadow: 0 0 20px var(--accent-glow);
+    }
+
+    #btn-generate:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .filters {
+      display: flex;
+      gap: 0.5rem;
+    }
+
+    .filter-btn {
+      background: var(--bg-secondary);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-color);
+      padding: 0.5rem 1rem;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .filter-btn:hover {
+      border-color: var(--accent);
+      color: var(--text-primary);
+    }
+
+    .filter-btn.active {
+      background: var(--accent);
+      color: white;
+      border-color: var(--accent);
+    }
+
+    .summaries-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    .summary-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      padding: 1.5rem;
+      transition: all 0.2s;
+    }
+
+    .summary-card:hover {
+      background: var(--bg-card-hover);
+      border-color: var(--accent);
+      box-shadow: 0 0 15px var(--accent-glow);
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 0.75rem;
+    }
+
+    .group-name {
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .message-count {
+      background: var(--bg-secondary);
+      color: var(--accent);
+      padding: 0.25rem 0.75rem;
+      border-radius: 20px;
+      font-size: 0.8rem;
+      font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
+      margin-left: 0.5rem;
+    }
+
+    .summary-date {
+      color: var(--text-muted);
+      font-size: 0.8rem;
+      margin-bottom: 0.75rem;
+    }
+
+    .summary-text {
+      color: var(--text-secondary);
+      font-size: 0.9rem;
+      line-height: 1.7;
+      white-space: pre-wrap;
+    }
+
+    .loading, .generating {
+      text-align: center;
+      padding: 3rem;
+      color: var(--text-muted);
+    }
+
+    .spinner {
+      width: 40px;
+      height: 40px;
+      border: 3px solid var(--border-color);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin: 0 auto 1rem;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .pulse {
+      width: 16px;
+      height: 16px;
+      background: var(--accent);
+      border-radius: 50%;
+      margin: 0 auto 1rem;
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(1.5); }
+    }
+
+    .hidden { display: none !important; }
+
+    .empty-state {
+      text-align: center;
+      padding: 4rem 2rem;
+      color: var(--text-muted);
+      font-size: 0.95rem;
+    }
+
+    .status-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1rem;
+      padding: 0.75rem 1rem;
+      background: var(--bg-secondary);
+      border-radius: 8px;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .status-bar .count {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    @media (max-width: 640px) {
+      .controls { flex-direction: column; align-items: stretch; }
+      .filters { justify-content: center; }
+      header h1 { font-size: 1.5rem; }
+      .card-header { flex-direction: column; gap: 0.5rem; }
+      .message-count { margin-left: 0; align-self: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Resumo de Grupos</h1>
+      <p class="subtitle">Resumos diarios gerados por IA</p>
+    </header>
+
+    <div class="controls">
+      <button id="btn-generate" onclick="generateSummary()">
+        Gerar Resumo Agora
+      </button>
+      <div class="filters">
+        <button class="filter-btn active" data-filter="today">Hoje</button>
+        <button class="filter-btn" data-filter="yesterday">Ontem</button>
+        <button class="filter-btn" data-filter="week">7 dias</button>
+      </div>
+    </div>
+
+    <div id="loading" class="loading hidden">
+      <div class="spinner"></div>
+      <p>Carregando resumos...</p>
+    </div>
+
+    <div id="generating" class="generating hidden">
+      <div class="pulse"></div>
+      <p>Gerando resumos... Pode levar alguns minutos.</p>
+    </div>
+
+    <div id="status-bar" class="status-bar hidden">
+      <span id="status-text"></span>
+      <span id="status-count" class="count"></span>
+    </div>
+
+    <div id="summaries" class="summaries-grid"></div>
+
+    <div id="empty-state" class="empty-state hidden">
+      <p>Nenhum resumo encontrado para o periodo selecionado.</p>
+      <p style="margin-top: 0.5rem;">Clique em "Gerar Resumo Agora" para criar o primeiro.</p>
+    </div>
+  </div>
+
+  <script>
+    // === CONFIG ===
+    const SUPABASE_URL = 'https://rqsncjpystzgunusvwzl.supabase.co';
+    const SUPABASE_ANON_KEY = 'PREENCHER_COM_ANON_KEY';
+    const WEBHOOK_URL = 'https://n8n-webhook.sp3company.shop/webhook/resumo-grupos';
+
+    // === INIT SUPABASE ===
+    const { createClient } = supabase;
+    const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    // === STATE ===
+    let currentFilter = 'today';
+    let pollInterval = null;
+
+    // === DATE HELPERS ===
+    function getDateRange(filter) {
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const fmt = d => d.toISOString().split('T')[0];
+
+      switch (filter) {
+        case 'today':
+          return { start: fmt(today), end: fmt(today) };
+        case 'yesterday': {
+          const y = new Date(today);
+          y.setDate(y.getDate() - 1);
+          return { start: fmt(y), end: fmt(y) };
+        }
+        case 'week': {
+          const w = new Date(today);
+          w.setDate(w.getDate() - 7);
+          return { start: fmt(w), end: fmt(today) };
+        }
+        default:
+          return { start: fmt(today), end: fmt(today) };
+      }
+    }
+
+    // === FETCH SUMMARIES ===
+    async function fetchSummaries() {
+      const loadingEl = document.getElementById('loading');
+      const summariesEl = document.getElementById('summaries');
+      const emptyEl = document.getElementById('empty-state');
+      const statusBar = document.getElementById('status-bar');
+
+      if (!summariesEl.innerHTML) {
+        loadingEl.classList.remove('hidden');
+      }
+      emptyEl.classList.add('hidden');
+      statusBar.classList.add('hidden');
+
+      try {
+        const { start, end } = getDateRange(currentFilter);
+
+        const { data, error } = await db
+          .from('group_summaries')
+          .select(`
+            id,
+            summary_text,
+            messages_count,
+            summary_date,
+            created_at,
+            whatsapp_groups!inner (
+              id,
+              jid,
+              name,
+              participant_count
+            )
+          `)
+          .gte('summary_date', start)
+          .lte('summary_date', end)
+          .order('summary_date', { ascending: false });
+
+        if (error) throw error;
+
+        loadingEl.classList.add('hidden');
+
+        if (!data || data.length === 0) {
+          summariesEl.innerHTML = '';
+          emptyEl.classList.remove('hidden');
+          return;
+        }
+
+        // Status bar
+        statusBar.classList.remove('hidden');
+        document.getElementById('status-text').textContent =
+          currentFilter === 'today' ? 'Resumos de hoje' :
+          currentFilter === 'yesterday' ? 'Resumos de ontem' : 'Ultimos 7 dias';
+        document.getElementById('status-count').textContent = `${data.length} grupo${data.length > 1 ? 's' : ''}`;
+
+        summariesEl.innerHTML = data.map(item => `
+          <div class="summary-card">
+            <div class="card-header">
+              <span class="group-name">${escapeHtml(item.whatsapp_groups.name)}</span>
+              <span class="message-count">${item.messages_count} msg</span>
+            </div>
+            <div class="summary-date">${formatDate(item.summary_date)}</div>
+            <div class="summary-text">${escapeHtml(item.summary_text)}</div>
+          </div>
+        `).join('');
+
+      } catch (err) {
+        loadingEl.classList.add('hidden');
+        summariesEl.innerHTML = `
+          <div class="empty-state">
+            <p>Erro ao carregar: ${escapeHtml(err.message)}</p>
+          </div>
+        `;
+      }
+    }
+
+    // === GENERATE SUMMARY ===
+    async function generateSummary() {
+      const btn = document.getElementById('btn-generate');
+      const generatingEl = document.getElementById('generating');
+
+      btn.disabled = true;
+      btn.textContent = 'Gerando...';
+      generatingEl.classList.remove('hidden');
+
+      try {
+        const response = await fetch(WEBHOOK_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ manual: true, timestamp: new Date().toISOString() })
+        });
+
+        if (!response.ok) throw new Error('Erro ' + response.status);
+
+        // Poll a cada 10s por ate 120s
+        let polls = 0;
+        pollInterval = setInterval(async () => {
+          polls++;
+          await fetchSummaries();
+          if (polls >= 12) {
+            clearInterval(pollInterval);
+            pollInterval = null;
+            resetBtn();
+          }
+        }, 10000);
+
+      } catch (err) {
+        alert('Erro ao disparar: ' + err.message);
+        resetBtn();
+      }
+    }
+
+    function resetBtn() {
+      const btn = document.getElementById('btn-generate');
+      const generatingEl = document.getElementById('generating');
+      btn.disabled = false;
+      btn.textContent = 'Gerar Resumo Agora';
+      generatingEl.classList.add('hidden');
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+    }
+
+    // === FILTER HANDLERS ===
+    document.querySelectorAll('.filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentFilter = btn.dataset.filter;
+        fetchSummaries();
+      });
+    });
+
+    // === HELPERS ===
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    function formatDate(dateStr) {
+      const date = new Date(dateStr + 'T12:00:00');
+      return date.toLocaleDateString('pt-BR', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric'
+      });
+    }
+
+    // === INIT ===
+    fetchSummaries();
+  </script>
+</body>
+</html>

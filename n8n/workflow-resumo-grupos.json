@@ -1,0 +1,430 @@
+{
+  "name": "Resumo Diário Grupos WhatsApp",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 21,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Diário 21h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "path": "resumo-grupos",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Webhook Manual",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 520],
+      "webhookId": "b7e4f8a2-3c1d-4e5f-9a6b-7c8d9e0f1a2b"
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        },
+        "respondWith": "json",
+        "responseBody": "={\"status\": \"processing\", \"message\": \"Resumo sendo gerado...\"}"
+      },
+      "id": "a1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [480, 520]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://evo.sp3company.shop/group/fetchAllGroups/juan",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "getParticipants",
+              "value": "false"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "91474f5a5c7bbe2bd080a8819ec5e649"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "a1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Fetch Groups",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pega a lista de grupos da Evolution API\nconst input = $input.all();\nlet groups = [];\n\n// A resposta pode vir como array direto ou dentro de json\nif (Array.isArray(input[0]?.json)) {\n  groups = input[0].json;\n} else if (Array.isArray(input)) {\n  groups = input.map(i => i.json);\n}\n\n// Filtra: apenas grupos normais (não comunidades), com nome, e com 3+ membros\nconst validGroups = groups.filter(g => \n  g.id && \n  g.id.endsWith('@g.us') && \n  g.subject && \n  !g.isCommunity &&\n  (g.size || 0) >= 3\n);\n\nconsole.log(`Total grupos: ${groups.length}, Filtrados: ${validGroups.length}`);\n\nreturn validGroups.map(g => ({\n  json: {\n    groupJid: g.id,\n    groupName: g.subject,\n    participantCount: g.size || 0\n  }\n}));"
+      },
+      "id": "a1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Filter Groups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 400]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "a1b2c3d4-0006-4000-8000-000000000006",
+      "name": "Loop Groups",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [1200, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://evo.sp3company.shop/chat/findMessages/juan",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "91474f5a5c7bbe2bd080a8819ec5e649"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"where\": {\n    \"key\": {\n      \"remoteJid\": \"{{ $json.groupJid }}\"\n    }\n  },\n  \"limit\": 500\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "a1b2c3d4-0007-4000-8000-000000000007",
+      "name": "Find Messages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1440, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pega as mensagens retornadas pela Evolution API\n// Formato: { messages: { total, pages, currentPage, records: [...] } }\nconst response = $input.first().json;\nconst records = response?.messages?.records || response?.records || [];\n\n// Dados do grupo\nconst groupJid = $('Loop Groups').first().json.groupJid;\nconst groupName = $('Loop Groups').first().json.groupName;\nconst participantCount = $('Loop Groups').first().json.participantCount;\n\n// Timestamp de 24h atras\nconst now = Date.now();\nconst oneDayAgo = Math.floor((now - 24 * 60 * 60 * 1000) / 1000);\n\n// Filtra: ultimas 24h + nao fromMe\nconst recentMessages = records.filter(m => {\n  const ts = m.messageTimestamp || (m.key?.id ? Math.floor(now/1000) : 0);\n  const isRecent = ts >= oneDayAgo;\n  const notFromMe = m.key && m.key.fromMe === false;\n  return isRecent && notFromMe;\n});\n\n// Formata para contexto da IA\nconst formatted = recentMessages.map(m => {\n  const name = m.pushName || 'Desconhecido';\n  const text = m.message?.conversation \n    || m.message?.extendedTextMessage?.text \n    || m.message?.imageMessage?.caption \n    || m.message?.videoMessage?.caption \n    || '[midia sem texto]';\n  const ts = m.messageTimestamp ? m.messageTimestamp * 1000 : now;\n  const time = new Date(ts).toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'});\n  return `[${time}] ${name}: ${text}`;\n}).join('\\n');\n\nreturn [{\n  json: {\n    groupJid,\n    groupName,\n    participantCount,\n    messagesCount: recentMessages.length,\n    formattedMessages: formatted,\n    hasMessages: recentMessages.length > 0\n  }\n}];"
+      },
+      "id": "a1b2c3d4-0008-4000-8000-000000000008",
+      "name": "Format Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1680, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Se nao tem mensagens nas ultimas 24h, pula o grupo\nconst data = $input.first().json;\n\nif (!data.hasMessages || data.messagesCount === 0) {\n  return [];\n}\n\nreturn [$input.first()];"
+      },
+      "id": "a1b2c3d4-0009-4000-8000-000000000009",
+      "name": "Has Messages?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1920, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o-mini\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"Voce e um assistente que resume conversas de grupos de WhatsApp em portugues (BR). Gere um resumo conciso e informativo.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Grupo: {{ $json.groupName }}\\nTotal de mensagens: {{ $json.messagesCount }}\\n\\nRegras:\\n- Resuma os principais topicos discutidos\\n- Mencione decisoes tomadas ou acoes combinadas\\n- Destaque informacoes importantes\\n- Use bullet points para clareza\\n- Maximo 300 palavras\\n- NAO invente informacoes\\n\\nMensagens:\\n{{ $json.formattedMessages }}\"\n    }\n  ],\n  \"max_tokens\": 1000,\n  \"temperature\": 0.3\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "a1b2c3d4-0010-4000-8000-000000000010",
+      "name": "OpenAI Summarize",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2160, 400],
+      "credentials": {
+        "openAiApi": {
+          "id": "fJhGnQirWrE5vu60",
+          "name": "juan pessoal"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://rqsncjpystzgunusvwzl.supabase.co/rest/v1/whatsapp_groups",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "PREENCHER_SUPABASE_ANON_KEY"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer PREENCHER_SUPABASE_SERVICE_ROLE_KEY"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "resolution=merge-duplicates,return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"jid\": \"{{ $('Format Messages').first().json.groupJid }}\",\n  \"name\": \"{{ $('Format Messages').first().json.groupName }}\",\n  \"participant_count\": {{ $('Format Messages').first().json.participantCount }},\n  \"last_sync\": \"{{ new Date().toISOString() }}\"\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "a1b2c3d4-0011-4000-8000-000000000011",
+      "name": "Upsert Group",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2400, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://rqsncjpystzgunusvwzl.supabase.co/rest/v1/group_summaries",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "PREENCHER_SUPABASE_ANON_KEY"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer PREENCHER_SUPABASE_SERVICE_ROLE_KEY"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "resolution=merge-duplicates,return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"group_id\": \"{{ $('Upsert Group').first().json[0].id }}\",\n  \"summary_text\": {{ JSON.stringify($('OpenAI Summarize').first().json.choices[0].message.content) }},\n  \"messages_count\": {{ $('Format Messages').first().json.messagesCount }},\n  \"summary_date\": \"{{ new Date().toISOString().split('T')[0] }}\",\n  \"period_start\": \"{{ new Date(Date.now() - 24*60*60*1000).toISOString() }}\",\n  \"period_end\": \"{{ new Date().toISOString() }}\",\n  \"model_used\": \"gpt-4o-mini\"\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "a1b2c3d4-0012-4000-8000-000000000012",
+      "name": "Upsert Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2640, 400]
+    },
+    {
+      "parameters": {},
+      "id": "a1b2c3d4-0013-4000-8000-000000000013",
+      "name": "Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [2880, 400]
+    }
+  ],
+  "connections": {
+    "Diário 21h": {
+      "main": [
+        [
+          {
+            "node": "Fetch Groups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Manual": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 200": {
+      "main": [
+        [
+          {
+            "node": "Fetch Groups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Groups": {
+      "main": [
+        [
+          {
+            "node": "Filter Groups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Groups": {
+      "main": [
+        [
+          {
+            "node": "Loop Groups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Groups": {
+      "main": [
+        [
+          {
+            "node": "Done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Find Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Messages": {
+      "main": [
+        [
+          {
+            "node": "Format Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Messages": {
+      "main": [
+        [
+          {
+            "node": "Has Messages?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Messages?": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Summarize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Summarize": {
+      "main": [
+        [
+          {
+            "node": "Upsert Group",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Group": {
+      "main": [
+        [
+          {
+            "node": "Upsert Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Summary": {
+      "main": [
+        [
+          {
+            "node": "Loop Groups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 2,
+  "pinData": {}
+}
